@@ -1,0 +1,52 @@
+name: build-phone-runner
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Fetch Flutter packages
+        working-directory: app
+        run: flutter pub get
+
+      - name: CocoaPods
+        working-directory: app/ios
+        run: |
+          if [ -f Podfile ]; then pod install --repo-update || pod install; fi
+
+      - name: Build for testing (no signing, no device)
+        working-directory: app/ios
+        run: |
+          set -euo pipefail
+          CONTAINER_FLAG="-project Runner.xcodeproj"
+          if [ -d Runner.xcworkspace ]; then CONTAINER_FLAG="-workspace Runner.xcworkspace"; fi
+          xcodebuild build-for-testing \
+            $CONTAINER_FLAG \
+            -scheme PhoneRunner \
+            -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$PWD/build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+
+      - name: Collect runner
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          find app/ios/build -name '*.xctestrun' -print -exec cp {} out/ \;
+          find app/ios/build/Build/Products -maxdepth 2 -name '*-Runner.app' -print -exec cp -R {} out/ \;
+          ls -laR out | head -100
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhoneRunner-unsigned
+          path: out/
+          if-no-files-found: error
